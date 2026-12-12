@@ -1,0 +1,28 @@
+appId: com.opencode.webview
+productName: OpenCode WebView
+artifactName: opencode-webview-${os}-${arch}.${ext}
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - out/**/*
+  - resources/**/*
+  - src/site-styles/**/*
+asar: true
+win:
+  icon: resources/icons/icon.ico
+  target:
+    - target: portable
+      arch:
+        - x64
+portable:
+  artifactName: opencode-webview-win-x64-portable.exe
+linux:
+  icon: resources/icons/icon.png
+  category: Development
+  target:
+    - target: AppImage
+      arch:
+        - x64
+AppImage:
+  artifactName: opencode-webview-linux-x64.AppImage

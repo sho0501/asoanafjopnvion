@@ -1,0 +1,31 @@
+{
+  "name": "opencode-webview",
+  "version": "2.5.1",
+  "private": true,
+  "description": "Desktop client",
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "build:vite": "electron-vite build",
+    "pack:win": "electron-vite build && electron-builder --win portable --x64 --publish never",
+    "pack:linux": "electron-vite build && electron-builder --linux AppImage --x64 --publish never"
+  },
+  "dependencies": {
+    "diff": "^7.0.0",
+    "ignore": "^7.0.3",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.13.10",
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8",
+    "electron-vite": "^3.1.0",
+    "solid-js": "^1.9.5",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2",
+    "vite-plugin-solid": "^2.11.6"
+  }
+}

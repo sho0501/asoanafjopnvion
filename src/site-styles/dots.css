@@ -1,0 +1,27 @@
+/* Dots OpenCode Dark Theme Harmony */
+:root {
+  color-scheme: dark !important;
+  --bg-primary: #1c1c1c !important;
+  --bg-secondary: #232323 !important;
+}
+
+html,
+body,
+#__next,
+main {
+  background-color: #1c1c1c !important;
+  color: #ededed !important;
+}
+
+nav,
+aside {
+  background-color: #181818 !important;
+  border-color: #282828 !important;
+}
+
+textarea,
+[contenteditable="true"] {
+  background-color: #232323 !important;
+  color: #ededed !important;
+  border-color: #323232 !important;
+}

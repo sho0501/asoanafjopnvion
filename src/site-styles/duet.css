@@ -1,0 +1,22 @@
+/* Duet OpenCode Dark Theme Harmony */
+:root {
+  color-scheme: dark !important;
+}
+
+html,
+body {
+  background-color: #1c1c1c !important;
+  color: #ededed !important;
+}
+
+header,
+nav,
+aside {
+  background-color: #181818 !important;
+  border-color: #282828 !important;
+}
+
+pre,
+code {
+  background-color: #141414 !important;
+}

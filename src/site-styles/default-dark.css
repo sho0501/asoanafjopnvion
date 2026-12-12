@@ -1,0 +1,29 @@
+/* OpenCode Dark Theme Harmony Base */
+:root {
+  color-scheme: dark !important;
+}
+
+html,
+body {
+  background-color: #1c1c1c !important;
+  color: #ededed !important;
+  scrollbar-color: #343434 #1c1c1c !important;
+}
+
+::-webkit-scrollbar {
+  width: 8px !important;
+  height: 8px !important;
+}
+
+::-webkit-scrollbar-track {
+  background: #1c1c1c !important;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #343434 !important;
+  border-radius: 4px !important;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #484848 !important;
+}

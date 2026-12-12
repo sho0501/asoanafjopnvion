@@ -1,0 +1,22 @@
+/* Grokbot OpenCode Dark Theme Harmony */
+:root {
+  color-scheme: dark !important;
+}
+
+html,
+body {
+  background-color: #1c1c1c !important;
+  color: #ededed !important;
+}
+
+aside,
+nav {
+  background-color: #181818 !important;
+  border-color: #282828 !important;
+}
+
+form,
+textarea {
+  background-color: #232323 !important;
+  border-color: #303030 !important;
+}

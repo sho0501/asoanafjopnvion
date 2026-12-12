@@ -1,0 +1,28 @@
+/* Gemini Task OpenCode Dark Theme Harmony */
+:root {
+  color-scheme: dark !important;
+  --bard-color-surface: #1c1c1c !important;
+  --bard-color-surface-container: #232323 !important;
+  --gem-sys-color--surface: #1c1c1c !important;
+  --gem-sys-color--surface-container: #232323 !important;
+}
+
+html,
+body,
+bard-sidenav-container,
+bard-sidenav-content,
+chat-window {
+  background-color: #1c1c1c !important;
+  color: #ededed !important;
+}
+
+bard-sidenav {
+  background-color: #181818 !important;
+  border-right: 1px solid #282828 !important;
+}
+
+.input-area-container,
+rich-textarea {
+  background-color: #232323 !important;
+  border-color: #303030 !important;
+}
