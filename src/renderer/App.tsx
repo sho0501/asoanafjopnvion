@@ -10,6 +10,7 @@ import {
   type ViewBounds,
   type WebViewStateEvent,
 } from "../shared/types"
+import { ApprovalModal } from "./components/ApprovalModal"
 import { BottomSwitcherBar } from "./components/BottomSwitcherBar"
 import { BottomTerminal } from "./components/BottomTerminal"
 import {
@@ -25,6 +26,7 @@ import {
 import { RightPanel, type RightPanelTab } from "./components/RightPanel"
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal"
 import { Sidebar } from "./components/Sidebar"
+import { TunnelWizardModal } from "./components/TunnelWizardModal"
 
 export function App() {
   const [state, setState] = createSignal<AppState | null>(null)
@@ -119,6 +121,10 @@ export function App() {
     setState(initial)
     setMcpStatus(await window.desktopAPI.getMcpStatus())
     setTunnelStatus(await window.desktopAPI.getTunnelStatus())
+    setPreviewLogs(await window.desktopAPI.getPreviewConsoleLogs())
+    if (!initial.tunnel.wizardCompleted) {
+      setTunnelWizardOpen(true)
+    }
 
     // Lazy-open active session or site only after mount
     const proj = initial.projects.find((p) => p.id === initial.activeProjectId)
@@ -130,13 +136,22 @@ export function App() {
     }
 
     const unsubs = [
-      window.desktopAPI.onStateChanged((next) => setState(next)),
+      window.desktopAPI.onStateChanged(async (next) => {
+        setState(next)
+        setMcpStatus(await window.desktopAPI.getMcpStatus())
+      }),
       window.desktopAPI.onAiViewState((ev) => {
         setAiViewState(ev)
         setUrlBar(ev.url)
       }),
       window.desktopAPI.onTerminalOutput((ev) => {
         setTerminalLines((prev) => [...prev.slice(-400), ev])
+      }),
+      window.desktopAPI.onPreviewUrlChanged((url) => {
+        const p = activeProject()
+        if (p && p.previewUrl !== url) {
+          void window.desktopAPI.updateProjectPreviewUrl(p.id, url)
+        }
       }),
       window.desktopAPI.onPreviewConsole((entry) => {
         setPreviewLogs((prev) => [...prev.slice(-199), entry])
@@ -414,26 +429,26 @@ export function App() {
         )}
       </Show>
 
-      {/* Placeholder notice if tunnel wizard clicked during Step 1 */}
-      <Show when={tunnelWizardOpen()}>
-        <div class="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div class="w-full max-w-md bg-[#1c1c1c] border border-[#323232] rounded-lg p-5 space-y-3">
-            <div class="text-sm font-semibold text-[#ededed]">Tunnel Wizard</div>
-            <p class="text-xs text-[#a0a0a0]">
-              Tunnel setup wizard & integrated MCP server controls are wired in Step 2.
-            </p>
-            <div class="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setTunnelWizardOpen(false)}
-                class="px-3 py-1.5 rounded bg-[#282828] text-xs text-[#ededed] cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Tunnel Wizard Modal */}
+      <Show when={state()}>
+        {(s) => (
+          <TunnelWizardModal
+            open={tunnelWizardOpen()}
+            state={s()}
+            tunnelStatus={tunnelStatus()}
+            onClose={() => setTunnelWizardOpen(false)}
+          />
+        )}
       </Show>
+
+      {/* Destructive MCP Action Approval Modal */}
+      <ApprovalModal
+        request={approvalReq()}
+        onDecision={(id, decision) => {
+          setApprovalReq(null)
+          void window.desktopAPI.respondApproval(id, decision)
+        }}
+      />
     </div>
   )
 }

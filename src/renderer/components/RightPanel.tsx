@@ -75,9 +75,16 @@ export function RightPanel(props: RightPanelProps) {
   const [urlInput, setUrlInput] = createSignal(props.previewUrl)
   const [showConsole, setShowConsole] = createSignal(false)
   let previewSlotRef: HTMLDivElement | undefined
+  let previewObserver: ResizeObserver | undefined
 
   createEffect(() => {
     setUrlInput(props.previewUrl)
+  })
+
+  createEffect(() => {
+    if (props.projectPath && props.activeTab === "preview") {
+      void window.desktopAPI.previewNavigate("go", props.previewUrl)
+    }
   })
 
   const refreshFiles = async () => {
@@ -137,22 +144,31 @@ export function RightPanel(props: RightPanelProps) {
   }
 
   createEffect(() => {
-    props.activeTab
+    const isPreview = props.activeTab === "preview"
     showConsole()
-    queueMicrotask(syncPreviewBounds)
-  })
-
-  createEffect(() => {
-    if (!previewSlotRef) return
-    const ro = new ResizeObserver(() => syncPreviewBounds())
-    ro.observe(previewSlotRef)
-    window.addEventListener("resize", syncPreviewBounds)
-    onCleanup(() => {
-      ro.disconnect()
-      window.removeEventListener("resize", syncPreviewBounds)
+    if (!isPreview) {
+      previewObserver?.disconnect()
+      previewObserver = undefined
       props.onPreviewBoundsChange(null)
+      return
+    }
+    queueMicrotask(() => {
+      syncPreviewBounds()
+      if (previewSlotRef) {
+        previewObserver?.disconnect()
+        previewObserver = new ResizeObserver(() => syncPreviewBounds())
+        previewObserver.observe(previewSlotRef)
+      }
     })
   })
+
+  onCleanup(() => {
+    previewObserver?.disconnect()
+    window.removeEventListener("resize", syncPreviewBounds)
+    props.onPreviewBoundsChange(null)
+  })
+
+  window.addEventListener("resize", syncPreviewBounds)
 
   return (
     <aside class="w-[400px] shrink-0 h-full bg-[#181818] border-l border-[#282828] flex flex-col">

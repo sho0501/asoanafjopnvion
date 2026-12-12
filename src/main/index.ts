@@ -1,8 +1,13 @@
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { app, BaseWindow, clipboard, dialog, ipcMain, WebContentsView } from "electron"
+import { ApprovalManager } from "./mcp/approval"
+import { IntegratedMcpServer } from "./mcp/server"
+import { McpToolExecutor } from "./mcp/tools"
 import { AppStore } from "./storage/store"
+import { TunnelManager } from "./tunnel/tunnel-manager"
 import { AiViewManager } from "./webview/ai-view-manager"
+import { PreviewViewManager } from "./webview/preview-view-manager"
 import { WorkspaceService } from "./workspace/workspace-service"
 import type {
   ApprovalDecision,
@@ -16,7 +21,11 @@ let mainWindow: BaseWindow | null = null
 let rendererView: WebContentsView | null = null
 let store: AppStore
 let aiViewManager: AiViewManager
+let previewViewManager: PreviewViewManager
 let workspaceService: WorkspaceService
+let approvalManager: ApprovalManager
+let mcpServer: IntegratedMcpServer
+let tunnelManager: TunnelManager
 
 function sendToRenderer(channel: string, payload: unknown): void {
   if (rendererView && !rendererView.webContents.isDestroyed()) {
@@ -68,6 +77,33 @@ function createWindow(): void {
     (event) => sendToRenderer("webview:state", event),
   )
 
+  previewViewManager = new PreviewViewManager(
+    mainWindow,
+    (url) => sendToRenderer("preview:url-changed", url),
+    (entry) => sendToRenderer("preview:console", entry),
+  )
+
+  approvalManager = new ApprovalManager((req) => {
+    sendToRenderer("mcp:approval-request", req)
+  })
+
+  const toolExecutor = new McpToolExecutor(
+    () => store.getActiveProject()?.localPath ?? null,
+    () => store.getState().mcp,
+    previewViewManager,
+    approvalManager,
+  )
+
+  mcpServer = new IntegratedMcpServer(
+    () => store.getState().mcp,
+    toolExecutor,
+  )
+  void mcpServer.start()
+
+  tunnelManager = new TunnelManager((st) => {
+    sendToRenderer("tunnel:status", st)
+  })
+
   if (process.env.ELECTRON_RENDERER_URL) {
     void rendererView.webContents.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
@@ -76,6 +112,9 @@ function createWindow(): void {
 
   mainWindow.on("closed", () => {
     aiViewManager.disposeAll()
+    previewViewManager.dispose()
+    void mcpServer.stop()
+    void tunnelManager.stop()
     mainWindow = null
     rendererView = null
   })
@@ -88,6 +127,7 @@ function registerIpcHandlers(): void {
     let targetPath = localPath
     if (!targetPath && mainWindow) {
       aiViewManager.setOverlayOpen(true)
+      previewViewManager.setOverlayOpen(true)
       try {
         const res = await dialog.showOpenDialog(mainWindow, {
           properties: ["openDirectory"],
@@ -97,10 +137,12 @@ function registerIpcHandlers(): void {
         targetPath = res.filePaths[0]
       } finally {
         aiViewManager.setOverlayOpen(false)
+        previewViewManager.setOverlayOpen(false)
       }
     }
     if (!targetPath || !existsSync(targetPath)) return null
     const project = store.addProject(targetPath)
+    approvalManager.resetSession()
     sendToRenderer("state:changed", store.getState())
     const activeSession = project.sessions.find((s) => s.id === project.activeSessionId)
     if (activeSession) {
@@ -117,6 +159,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("project:select", (_e, projectId: string) => {
     const next = store.selectProject(projectId)
+    approvalManager.resetSession()
     sendToRenderer("state:changed", next)
     const activeProject = store.getActiveProject()
     const activeSession = activeProject?.sessions.find((s) => s.id === activeProject.activeSessionId)
@@ -205,6 +248,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("aiview:overlay", (_e, open: boolean) => {
     aiViewManager.setOverlayOpen(open)
+    previewViewManager.setOverlayOpen(open)
   })
 
   ipcMain.handle("aiview:navigate", (_e, action: "back" | "forward" | "reload" | "go", url?: string) => {
@@ -243,66 +287,78 @@ function registerIpcHandlers(): void {
     workspaceService.killTerminalCommand(id)
   })
 
-  // Step 2 endpoints (initialized as safe stubs for Step 1)
-  ipcMain.handle("preview:bounds", () => undefined)
-  ipcMain.handle("preview:navigate", () => undefined)
-  ipcMain.handle("preview:console-logs", () => [])
-  ipcMain.handle("preview:console-clear", () => undefined)
+  // Preview Browser + CDP
+  ipcMain.handle("preview:bounds", (_e, bounds: ViewBounds | null) => {
+    previewViewManager.setBounds(bounds)
+  })
 
-  ipcMain.handle("mcp:status", () => ({
-    running: false,
-    port: store.getState().mcp.port,
-    localUrl: `http://127.0.0.1:${store.getState().mcp.port}/mcp`,
-  }))
-  ipcMain.handle("mcp:update-config", (_e, patch: Partial<McpConfig>) => {
+  ipcMain.handle("preview:navigate", (_e, action: "back" | "forward" | "reload" | "go", url?: string) => {
+    previewViewManager.navigate(action, url)
+  })
+
+  ipcMain.handle("preview:console-logs", () => {
+    return previewViewManager.getConsoleLogs()
+  })
+
+  ipcMain.handle("preview:console-clear", () => {
+    previewViewManager.clearConsoleLogs()
+  })
+
+  // Integrated MCP Server
+  ipcMain.handle("mcp:status", () => mcpServer.getStatus())
+
+  ipcMain.handle("mcp:update-config", async (_e, patch: Partial<McpConfig>) => {
+    const prevPort = store.getState().mcp.port
+    const prevEnabled = store.getState().mcp.enabled
     const next = store.updateMcpConfig(patch)
+    if (next.mcp.port !== prevPort || next.mcp.enabled !== prevEnabled) {
+      await mcpServer.restart()
+    }
     sendToRenderer("state:changed", next)
     return next
   })
+
   ipcMain.handle("mcp:regen-token", () => {
     const next = store.regenerateMcpToken()
     sendToRenderer("state:changed", next)
     return next
   })
-  ipcMain.handle("mcp:approval-respond", (_e, _id: string, _decision: ApprovalDecision) => undefined)
 
-  ipcMain.handle("tunnel:status", () => ({
-    state: "stopped",
-    provider: null,
-    publicUrl: null,
-    message: "Not started",
-    logs: [],
-  }))
+  ipcMain.handle("mcp:approval-respond", (_e, id: string, decision: ApprovalDecision) => {
+    approvalManager.respond(id, decision)
+  })
+
+  // 3-Type Tunnel Wizard
+  ipcMain.handle("tunnel:status", () => tunnelManager.getStatus())
+
   ipcMain.handle("tunnel:update-config", (_e, patch: Partial<TunnelConfig>) => {
     const next = store.updateTunnelConfig(patch)
     sendToRenderer("state:changed", next)
     return next
   })
-  ipcMain.handle("tunnel:start", () => ({
-    state: "stopped",
-    provider: null,
-    publicUrl: null,
-    message: "Tunnel engine initializes in Step 2",
-    logs: [],
-  }))
-  ipcMain.handle("tunnel:stop", () => ({
-    state: "stopped",
-    provider: null,
-    publicUrl: null,
-    message: "Stopped",
-    logs: [],
-  }))
-  ipcMain.handle("tunnel:detect-tailscale", () => ({
-    installed: false,
-    loggedIn: false,
-    dnsName: null,
-    detail: "Pending Step 2",
-  }))
+
+  ipcMain.handle("tunnel:start", async () => {
+    const state = store.getState()
+    return await tunnelManager.start(state.tunnel, state.mcp.port)
+  })
+
+  ipcMain.handle("tunnel:stop", async () => {
+    return await tunnelManager.stop()
+  })
+
+  ipcMain.handle("tunnel:detect-tailscale", async () => {
+    return await tunnelManager.detectTailscale()
+  })
 }
 
 void app.whenReady().then(() => {
   registerIpcHandlers()
   createWindow()
+})
+
+app.on("before-quit", () => {
+  void tunnelManager?.stop()
+  void mcpServer?.stop()
 })
 
 app.on("window-all-closed", () => {
