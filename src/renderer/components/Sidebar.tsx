@@ -18,39 +18,32 @@ export function Sidebar(props: SidebarProps) {
   const siteName = (siteId: string) => props.sites.find((s) => s.id === siteId)?.name ?? siteId
 
   return (
-    <aside class="w-[260px] shrink-0 h-full bg-[#161616] border-r border-[#282828] flex flex-col select-none">
-      {/* Brand + New Project */}
-      <div class="h-11 px-3 flex items-center justify-between border-b border-[#232323]">
-        <div class="flex items-center gap-2">
-          <div class="w-5 h-5 rounded bg-[#fab283]/15 border border-[#fab283]/40 flex items-center justify-center text-[11px] font-semibold text-[#fab283]">
-            OC
-          </div>
-          <span class="font-semibold text-[13px] tracking-tight text-[#ededed]">OpenCode</span>
-        </div>
+    <aside class="w-[248px] shrink-0 h-full bg-[#141414] border border-[#222222] rounded-[10px] flex flex-col select-none overflow-hidden">
+      <div class="h-10 px-3 flex items-center justify-between border-b border-[#1f1f1f]">
+        <span class="text-[12px] font-medium text-[#9a9a9a]">プロジェクト</span>
         <button
           type="button"
           onClick={props.onAddProject}
-          title="Open Project Folder"
-          class="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[#232323] hover:bg-[#2c2c2c] text-[#ededed] border border-[#323232] transition-colors cursor-pointer"
+          title="プロジェクトフォルダを開く"
+          class="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] bg-[#1b1b1b] hover:bg-[#242424] text-[#ededed] border border-[#2a2a2a] transition-colors cursor-pointer"
         >
-          <IconPlus class="w-3.5 h-3.5 text-[#fab283]" />
-          <span>Project</span>
+          <IconPlus class="w-3 h-3 text-[#fab283]" />
+          <span>追加</span>
         </button>
       </div>
 
-      {/* Project & Session List */}
-      <div class="flex-1 overflow-y-auto px-2 py-2 space-y-2">
+      <div class="flex-1 overflow-y-auto px-2 py-2 space-y-1.5">
         <Show
           when={props.projects.length > 0}
           fallback={
-            <div class="px-3 py-8 text-center text-[#707070] text-xs space-y-2">
-              <p>No projects added yet.</p>
+            <div class="px-3 py-8 text-center text-[#666666] text-xs space-y-2.5">
+              <p>プロジェクトがありません</p>
               <button
                 type="button"
                 onClick={props.onAddProject}
-                class="px-3 py-1.5 rounded bg-[#232323] hover:bg-[#2a2a2a] text-[#ededed] border border-[#323232] text-xs cursor-pointer"
+                class="px-3 py-1.5 rounded-md bg-[#1b1b1b] hover:bg-[#242424] text-[#ededed] border border-[#2a2a2a] text-xs cursor-pointer"
               >
-                + Select Workspace Folder
+                + フォルダを選択
               </button>
             </div>
           }
@@ -58,12 +51,11 @@ export function Sidebar(props: SidebarProps) {
           <For each={props.projects}>
             {(project) => {
               const isActive = () => project.id === props.activeProjectId
+              const badge = () => (project.name.trim()[0] || "P").toUpperCase()
               return (
                 <div
-                  class={`rounded-md border transition-colors ${
-                    isActive()
-                      ? "bg-[#1c1c1c] border-[#303030]"
-                      : "bg-transparent border-transparent hover:bg-[#1a1a1a]"
+                  class={`rounded-lg transition-colors ${
+                    isActive() ? "bg-[#1a1a1a]" : "hover:bg-[#181818]"
                   }`}
                 >
                   <div class="group flex items-center justify-between px-2 py-1.5 gap-1">
@@ -73,12 +65,18 @@ export function Sidebar(props: SidebarProps) {
                       class="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
                       title={project.localPath}
                     >
-                      <IconFolder
-                        class={`w-3.5 h-3.5 shrink-0 ${isActive() ? "text-[#fab283]" : "text-[#707070]"}`}
-                      />
+                      <span
+                        class={`w-5 h-5 rounded flex items-center justify-center text-[11px] font-semibold shrink-0 ${
+                          isActive()
+                            ? "bg-[#2a2a2a] text-[#ededed]"
+                            : "bg-[#202020] text-[#8a8a8a]"
+                        }`}
+                      >
+                        {badge()}
+                      </span>
                       <span
                         class={`truncate text-[12px] font-medium ${
-                          isActive() ? "text-[#ededed]" : "text-[#a0a0a0]"
+                          isActive() ? "text-[#ededed]" : "text-[#9a9a9a]"
                         }`}
                       >
                         {project.name}
@@ -88,23 +86,22 @@ export function Sidebar(props: SidebarProps) {
                       <button
                         type="button"
                         onClick={() => props.onCreateSession(project.id)}
-                        title="New Web AI Session"
-                        class="p-1 rounded hover:bg-[#282828] text-[#a0a0a0] hover:text-[#ededed] cursor-pointer"
+                        title="新しいセッション"
+                        class="p-1 rounded hover:bg-[#262626] text-[#9a9a9a] hover:text-[#ededed] cursor-pointer"
                       >
                         <IconPlus class="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => props.onRemoveProject(project.id)}
-                        title="Remove Project"
-                        class="p-1 rounded hover:bg-[#282828] text-[#707070] hover:text-[#fc533a] cursor-pointer"
+                        title="プロジェクト削除"
+                        class="p-1 rounded hover:bg-[#262626] text-[#666666] hover:text-[#fc533a] cursor-pointer"
                       >
                         <IconTrash class="w-3 h-3" />
                       </button>
                     </div>
                   </div>
 
-                  {/* Sessions for active or expanded project */}
                   <Show when={isActive()}>
                     <div class="px-1.5 pb-1.5 space-y-0.5">
                       <For each={project.sessions}>
@@ -112,10 +109,10 @@ export function Sidebar(props: SidebarProps) {
                           const isSessionActive = () => project.activeSessionId === session.id
                           return (
                             <div
-                              class={`group/sess flex items-center justify-between rounded px-2 py-1 text-[12px] transition-colors ${
+                              class={`group/sess flex items-center justify-between rounded-md px-2 py-1 text-[12px] transition-colors ${
                                 isSessionActive()
-                                  ? "bg-[#262626] text-[#ededed]"
-                                  : "text-[#8a8a8a] hover:bg-[#222222] hover:text-[#d0d0d0]"
+                                  ? "bg-[#242424] text-[#ededed]"
+                                  : "text-[#8a8a8a] hover:bg-[#202020] hover:text-[#d0d0d0]"
                               }`}
                             >
                               <button
@@ -125,15 +122,15 @@ export function Sidebar(props: SidebarProps) {
                                 title={session.threadUrl}
                               >
                                 <span class="truncate">{session.title}</span>
-                                <span class="shrink-0 text-[10px] px-1.5 py-0.2 rounded bg-[#181818] border border-[#2d2d2d] text-[#a0a0a0]">
+                                <span class="shrink-0 text-[10px] px-1.5 rounded bg-[#141414] border border-[#282828] text-[#8a8a8a]">
                                   {siteName(session.siteId)}
                                 </span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => props.onDeleteSession(project.id, session.id)}
-                                title="Delete Session"
-                                class="ml-1 p-0.5 rounded opacity-0 group-hover/sess:opacity-100 hover:bg-[#323232] text-[#707070] hover:text-[#fc533a] cursor-pointer"
+                                title="セッション削除"
+                                class="ml-1 p-0.5 rounded opacity-0 group-hover/sess:opacity-100 hover:bg-[#303030] text-[#666666] hover:text-[#fc533a] cursor-pointer"
                               >
                                 <IconTrash class="w-3 h-3" />
                               </button>
@@ -150,10 +147,12 @@ export function Sidebar(props: SidebarProps) {
         </Show>
       </div>
 
-      {/* Footer note */}
-      <div class="px-3 py-2 border-t border-[#232323] text-[11px] text-[#707070] flex items-center justify-between">
-        <span>WebView Mode</span>
-        <span class="text-[#505050]">v2.5.1</span>
+      <div class="px-3 py-2 border-t border-[#1f1f1f] text-[11px] text-[#666666] flex items-center justify-between">
+        <span class="flex items-center gap-1.5">
+          <IconFolder class="w-3.5 h-3.5" />
+          <span>Workspace</span>
+        </span>
+        <span class="text-[#4a4a4a]">v2.5.1</span>
       </div>
     </aside>
   )

@@ -119,3 +119,46 @@ export function IconFile(props: { class?: string }) {
     </svg>
   )
 }
+
+export function IconHome(props: { class?: string }) {
+  return (
+    <svg class={props.class ?? "w-4 h-4"} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+      <path d="M2.5 7.25 8 2.75l5.5 4.5v5.5a.75.75 0 0 1-.75.75H3.25a.75.75 0 0 1-.75-.75v-5.5Z" stroke-linejoin="round" />
+      <path d="M6.25 13.5V9.25h3.5v4.25" />
+    </svg>
+  )
+}
+
+export function IconSearch(props: { class?: string }) {
+  return (
+    <svg class={props.class ?? "w-4 h-4"} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="m10.25 10.25 3.25 3.25" stroke-linecap="round" />
+    </svg>
+  )
+}
+
+export function IconSplitPane(props: { class?: string }) {
+  return (
+    <svg class={props.class ?? "w-4 h-4"} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <path d="M9.75 2.5v11" />
+    </svg>
+  )
+}
+
+export function IconClose(props: { class?: string }) {
+  return (
+    <svg class={props.class ?? "w-3.5 h-3.5"} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="m4.25 4.25 7.5 7.5M11.75 4.25l-7.5 7.5" stroke-linecap="round" />
+    </svg>
+  )
+}
+
+export function IconArrowUp(props: { class?: string }) {
+  return (
+    <svg class={props.class ?? "w-4 h-4"} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+      <path d="M8 12.5V3.75M4.25 7.25 8 3.5l3.75 3.75" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  )
+}

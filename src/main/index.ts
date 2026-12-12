@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import path from "node:path"
-import { app, BaseWindow, clipboard, dialog, ipcMain, WebContentsView } from "electron"
+import { app, BrowserWindow, clipboard, dialog, ipcMain } from "electron"
 import { ApprovalManager } from "./mcp/approval"
 import { IntegratedMcpServer } from "./mcp/server"
 import { McpToolExecutor } from "./mcp/tools"
@@ -17,8 +17,7 @@ import type {
   ViewBounds,
 } from "../shared/types"
 
-let mainWindow: BaseWindow | null = null
-let rendererView: WebContentsView | null = null
+let mainWindow: BrowserWindow | null = null
 let store: AppStore
 let aiViewManager: AiViewManager
 let previewViewManager: PreviewViewManager
@@ -28,8 +27,8 @@ let mcpServer: IntegratedMcpServer
 let tunnelManager: TunnelManager
 
 function sendToRenderer(channel: string, payload: unknown): void {
-  if (rendererView && !rendererView.webContents.isDestroyed()) {
-    rendererView.webContents.send(channel, payload)
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload)
   }
 }
 
@@ -41,17 +40,25 @@ function createWindow(): void {
   store = new AppStore()
   workspaceService = new WorkspaceService()
 
-  mainWindow = new BaseWindow({
+  mainWindow = new BrowserWindow({
     width: 1480,
     height: 920,
     minWidth: 960,
     minHeight: 640,
-    backgroundColor: "#1c1c1c",
+    backgroundColor: "#0c0c0c",
     title: "OpenCode",
+    autoHideMenuBar: true,
+    titleBarStyle: "hidden",
+    ...(process.platform === "win32"
+      ? {
+          titleBarOverlay: {
+            color: "#0c0c0c",
+            symbolColor: "#9a9a9a",
+            height: 38,
+          },
+        }
+      : {}),
     icon: path.join(app.getAppPath(), "resources", "icons", "icon.png"),
-  })
-
-  rendererView = new WebContentsView({
     webPreferences: {
       preload: getPreloadPath(),
       contextIsolation: true,
@@ -59,16 +66,8 @@ function createWindow(): void {
       sandbox: false,
     },
   })
-  rendererView.setBackgroundColor("#1c1c1c")
-  mainWindow.contentView.addChildView(rendererView)
 
-  const syncRendererBounds = () => {
-    if (!mainWindow || !rendererView) return
-    const [width, height] = mainWindow.getContentSize()
-    rendererView.setBounds({ x: 0, y: 0, width, height })
-  }
-  syncRendererBounds()
-  mainWindow.on("resize", syncRendererBounds)
+  mainWindow.setMenu(null)
 
   aiViewManager = new AiViewManager(
     mainWindow,
@@ -105,9 +104,9 @@ function createWindow(): void {
   })
 
   if (process.env.ELECTRON_RENDERER_URL) {
-    void rendererView.webContents.loadURL(process.env.ELECTRON_RENDERER_URL)
+    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
-    void rendererView.webContents.loadFile(path.join(__dirname, "../renderer/index.html"))
+    void mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"))
   }
 
   mainWindow.on("closed", () => {
@@ -116,7 +115,6 @@ function createWindow(): void {
     void mcpServer.stop()
     void tunnelManager.stop()
     mainWindow = null
-    rendererView = null
   })
 }
 

@@ -89,8 +89,15 @@ export class AiViewManager {
       },
     })
 
-    view.setBackgroundColor("#1c1c1c")
+    view.setBackgroundColor("#141414")
     const wc = view.webContents
+
+    // Strip Electron/app tokens from User-Agent so Web AI sites load cleanly
+    const cleanUa = wc
+      .getUserAgent()
+      .replace(/\s*Electron\/[^\s]+/gi, "")
+      .replace(/\s*opencode-webview\/[^\s]+/gi, "")
+    wc.setUserAgent(cleanUa)
 
     // Allow OAuth/SSO login popups within the same persistent partition
     wc.setWindowOpenHandler(({ url }) => {
@@ -123,7 +130,7 @@ export class AiViewManager {
       customCssKey: null,
     }
 
-    const emitState = () => {
+    const emitState = (error?: string) => {
       const url = wc.getURL() || managed.lastUrl
       managed.lastUrl = url
       this.lastUrls.set(siteId, url)
@@ -135,14 +142,20 @@ export class AiViewManager {
           canGoBack: wc.navigationHistory.canGoBack(),
           canGoForward: wc.navigationHistory.canGoForward(),
           isLoading: wc.isLoading(),
+          error,
         })
       }
     }
 
-    wc.on("did-navigate", emitState)
-    wc.on("did-navigate-in-page", emitState)
-    wc.on("page-title-updated", emitState)
-    wc.on("did-start-loading", emitState)
+    wc.on("did-navigate", () => emitState())
+    wc.on("did-navigate-in-page", () => emitState())
+    wc.on("page-title-updated", () => emitState())
+    wc.on("did-start-loading", () => emitState())
+    wc.on("did-fail-load", (_ev, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (isMainFrame && errorCode !== -3) {
+        emitState(`${errorDescription || "Load failed"} (${errorCode}) - ${validatedURL}`)
+      }
+    })
     wc.on("did-stop-loading", () => {
       emitState()
       void this.applyCssToView(managed)

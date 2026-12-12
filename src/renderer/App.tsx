@@ -1,10 +1,12 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import {
   DEFAULT_WEB_AI_SITES,
+  type AiSession,
   type AppState,
   type ApprovalRequest,
   type McpServerStatus,
   type PreviewConsoleEntry,
+  type Project,
   type TerminalOutputEvent,
   type TunnelStatus,
   type ViewBounds,
@@ -12,30 +14,47 @@ import {
 } from "../shared/types"
 import { ApprovalModal } from "./components/ApprovalModal"
 import { BottomSwitcherBar } from "./components/BottomSwitcherBar"
-import { BottomTerminal } from "./components/BottomTerminal"
 import {
+  IconArrowUp,
   IconBookmark,
   IconChevronLeft,
   IconChevronRight,
+  IconClose,
   IconCopy,
+  IconFolder,
+  IconHome,
+  IconPlus,
   IconRefresh,
+  IconSearch,
   IconSettings,
   IconSidebar,
-  IconTerminal,
+  IconSplitPane,
 } from "./components/Icons"
 import { RightPanel, type RightPanelTab } from "./components/RightPanel"
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal"
 import { Sidebar } from "./components/Sidebar"
 import { TunnelWizardModal } from "./components/TunnelWizardModal"
+import { Wordmark } from "./components/Wordmark"
+
+type ViewMode = "home" | "new-session" | "session"
+
+interface OpenTab {
+  projectId: string
+  sessionId: string
+}
 
 export function App() {
   const [state, setState] = createSignal<AppState | null>(null)
+  const [viewMode, setViewMode] = createSignal<ViewMode>("new-session")
+  const [openTabs, setOpenTabs] = createSignal<OpenTab[]>([])
+  const [searchQuery, setSearchQuery] = createSignal("")
+  const [launchUrlInput, setLaunchUrlInput] = createSignal("")
+
   const [aiViewState, setAiViewState] = createSignal<WebViewStateEvent | null>(null)
   const [urlBar, setUrlBar] = createSignal("")
-  const [sidebarOpen, setSidebarOpen] = createSignal(true)
-  const [rightOpen, setRightOpen] = createSignal(true)
-  const [rightTab, setRightTab] = createSignal<RightPanelTab>("files")
-  const [terminalOpen, setTerminalOpen] = createSignal(false)
+  const [sidebarOpen, setSidebarOpen] = createSignal(false)
+  const [rightOpen, setRightOpen] = createSignal(false)
+  const [rightTab, setRightTab] = createSignal<RightPanelTab>("preview")
   const [terminalLines, setTerminalLines] = createSignal<TerminalOutputEvent[]>([])
   const [previewLogs, setPreviewLogs] = createSignal<PreviewConsoleEntry[]>([])
 
@@ -44,6 +63,8 @@ export function App() {
   const [tunnelWizardOpen, setTunnelWizardOpen] = createSignal(false)
   const [approvalReq, setApprovalReq] = createSignal<ApprovalRequest | null>(null)
   const [toast, setToast] = createSignal<string | null>(null)
+
+  const [aiHostEl, setAiHostEl] = createSignal<HTMLDivElement | undefined>(undefined)
 
   const [mcpStatus, setMcpStatus] = createSignal<McpServerStatus>({
     running: false,
@@ -57,8 +78,6 @@ export function App() {
     message: "Not started",
     logs: [],
   })
-
-  let aiHostRef: HTMLDivElement | undefined
 
   const showToast = (msg: string) => {
     setToast(msg)
@@ -84,12 +103,32 @@ export function App() {
     return p.sessions.find((sess) => sess.id === p.activeSessionId) ?? p.sessions[0] ?? null
   })
 
+  const recentSessions = createMemo(() => {
+    const s = state()
+    if (!s) return []
+    const q = searchQuery().trim().toLowerCase()
+    const items: Array<{ project: Project; session: AiSession }> = []
+    for (const project of s.projects) {
+      for (const session of project.sessions) {
+        if (
+          !q ||
+          session.title.toLowerCase().includes(q) ||
+          project.name.toLowerCase().includes(q)
+        ) {
+          items.push({ project, session })
+        }
+      }
+    }
+    return items.sort((a, b) => b.session.updatedAt - a.session.updatedAt)
+  })
+
   const syncAiViewBounds = () => {
-    if (!aiHostRef) {
+    const el = aiHostEl()
+    if (viewMode() !== "session" || !el) {
       void window.desktopAPI.setAiViewBounds(null)
       return
     }
-    const rect = aiHostRef.getBoundingClientRect()
+    const rect = el.getBoundingClientRect()
     if (rect.width < 10 || rect.height < 10) {
       void window.desktopAPI.setAiViewBounds(null)
       return
@@ -103,42 +142,40 @@ export function App() {
     void window.desktopAPI.setAiViewBounds(bounds)
   }
 
+  // Detach WebContentsViews whenever an overlay modal is open
   createEffect(() => {
     const anyOverlay = settingsOpen() || tunnelWizardOpen() || approvalReq() !== null
     void window.desktopAPI.setOverlayOpen(anyOverlay)
   })
 
+  // Reactive bounds sync: properly tracks DOM element mount/unmount & layout changes
   createEffect(() => {
+    const el = aiHostEl()
+    const mode = viewMode()
     sidebarOpen()
     rightOpen()
-    terminalOpen()
     state()
-    queueMicrotask(syncAiViewBounds)
+
+    if (mode !== "session" || !el) {
+      void window.desktopAPI.setAiViewBounds(null)
+      return
+    }
+
+    syncAiViewBounds()
+    const ro = new ResizeObserver(() => syncAiViewBounds())
+    ro.observe(el)
+    window.addEventListener("resize", syncAiViewBounds)
+    onCleanup(() => {
+      ro.disconnect()
+      window.removeEventListener("resize", syncAiViewBounds)
+    })
   })
 
-  onMount(async () => {
-    const initial = await window.desktopAPI.getState()
-    setState(initial)
-    setMcpStatus(await window.desktopAPI.getMcpStatus())
-    setTunnelStatus(await window.desktopAPI.getTunnelStatus())
-    setPreviewLogs(await window.desktopAPI.getPreviewConsoleLogs())
-    if (!initial.tunnel.wizardCompleted) {
-      setTunnelWizardOpen(true)
-    }
-
-    // Lazy-open active session or site only after mount
-    const proj = initial.projects.find((p) => p.id === initial.activeProjectId)
-    const sess = proj?.sessions.find((s) => s.id === proj.activeSessionId) ?? proj?.sessions[0]
-    if (sess) {
-      await window.desktopAPI.selectSite(sess.siteId, sess.threadUrl)
-    } else if (initial.activeSiteId) {
-      await window.desktopAPI.selectSite(initial.activeSiteId)
-    }
-
+  onMount(() => {
     const unsubs = [
-      window.desktopAPI.onStateChanged(async (next) => {
+      window.desktopAPI.onStateChanged((next) => {
         setState(next)
-        setMcpStatus(await window.desktopAPI.getMcpStatus())
+        void window.desktopAPI.getMcpStatus().then(setMcpStatus)
       }),
       window.desktopAPI.onAiViewState((ev) => {
         setAiViewState(ev)
@@ -160,48 +197,208 @@ export function App() {
       window.desktopAPI.onMcpApprovalRequest((req) => setApprovalReq(req)),
     ]
 
-    if (aiHostRef) {
-      const ro = new ResizeObserver(() => syncAiViewBounds())
-      ro.observe(aiHostRef)
-      window.addEventListener("resize", syncAiViewBounds)
-      onCleanup(() => {
-        ro.disconnect()
-        window.removeEventListener("resize", syncAiViewBounds)
-      })
-    }
-
     onCleanup(() => {
       for (const unsub of unsubs) unsub()
     })
+
+    void (async () => {
+      const initial = await window.desktopAPI.getState()
+      setState(initial)
+      setMcpStatus(await window.desktopAPI.getMcpStatus())
+      setTunnelStatus(await window.desktopAPI.getTunnelStatus())
+      setPreviewLogs(await window.desktopAPI.getPreviewConsoleLogs())
+
+      const proj = initial.projects.find((p) => p.id === initial.activeProjectId)
+      const sess = proj?.sessions.find((s) => s.id === proj.activeSessionId) ?? proj?.sessions[0]
+      if (proj && sess) {
+        setOpenTabs([{ projectId: proj.id, sessionId: sess.id }])
+        setViewMode("session")
+        await window.desktopAPI.selectSite(sess.siteId, sess.threadUrl)
+      } else {
+        setViewMode("new-session")
+      }
+    })()
   })
+
+  const openSessionTab = async (projectId: string, sessionId: string) => {
+    setOpenTabs((prev) => {
+      if (prev.some((t) => t.projectId === projectId && t.sessionId === sessionId)) return prev
+      return [...prev, { projectId, sessionId }]
+    })
+    setViewMode("session")
+    await window.desktopAPI.selectSession(projectId, sessionId)
+  }
+
+  const closeTab = (e: Event, tab: OpenTab) => {
+    e.stopPropagation()
+    const remaining = openTabs().filter(
+      (t) => !(t.projectId === tab.projectId && t.sessionId === tab.sessionId),
+    )
+    setOpenTabs(remaining)
+    const activeSess = activeSession()
+    if (activeSess && activeSess.id === tab.sessionId) {
+      const next = remaining[remaining.length - 1]
+      if (next) {
+        void openSessionTab(next.projectId, next.sessionId)
+      } else {
+        setViewMode("home")
+      }
+    }
+  }
+
+  const startFromNewSession = async () => {
+    const s = state()
+    if (!s) return
+    const siteId = s.activeSiteId
+    const customUrl = launchUrlInput().trim()
+    const site = allSites().find((item) => item.id === siteId)
+    const targetUrl = customUrl
+      ? /^https?:\/\//i.test(customUrl)
+        ? customUrl
+        : `https://${customUrl}`
+      : site?.url
+
+    const proj = activeProject()
+    if (proj) {
+      const next = await window.desktopAPI.createSession(proj.id, siteId)
+      const updatedProj = next.projects.find((p) => p.id === proj.id)
+      const createdSess = updatedProj?.sessions.find((ss) => ss.id === updatedProj.activeSessionId)
+      if (createdSess) {
+        setOpenTabs((prev) => [...prev, { projectId: proj.id, sessionId: createdSess.id }])
+      }
+      setViewMode("session")
+      if (targetUrl) {
+        await window.desktopAPI.selectSite(siteId, targetUrl)
+      }
+      setLaunchUrlInput("")
+      return
+    }
+
+    // No project selected yet: still launch the Web AI view directly!
+    setViewMode("session")
+    await window.desktopAPI.selectSite(siteId, targetUrl)
+    setLaunchUrlInput("")
+  }
 
   const handleBookmark = async () => {
     const proj = activeProject()
     const sess = activeSession()
     if (!proj || !sess) {
-      showToast("Select or create a project session first")
+      showToast("プロジェクトとセッションを選択してください")
       return
     }
     const title = aiViewState()?.title
     await window.desktopAPI.bookmarkCurrentUrl(proj.id, sess.id, title)
-    showToast("Bookmarked URL to session")
+    showToast("現在のURLをセッションに保存しました")
   }
 
   const handleCopyHandoff = async () => {
     const proj = activeProject()
     if (!proj) {
-      showToast("Select a project first")
+      showToast("プロジェクトを選択してください")
       return
     }
     const prompt = await window.desktopAPI.buildHandoffPrompt(proj.localPath)
     await window.desktopAPI.copyText(prompt)
-    showToast("Handoff prompt copied to clipboard")
+    showToast("引き継ぎプロンプトをコピーしました")
   }
 
+  const projectInitial = (name: string) => (name.trim()[0] || "P").toUpperCase()
+
   return (
-    <div class="w-full h-full flex flex-col bg-[#1c1c1c] text-[#ededed] overflow-hidden">
-      {/* Main Body */}
-      <div class="flex-1 min-h-0 flex">
+    <div class="w-full h-full flex flex-col bg-[#0c0c0c] text-[#ededed] overflow-hidden select-none">
+      {/* Frameless OpenCode Top Bar (38px, native Windows titleBarOverlay space on right) */}
+      <header class="h-[38px] shrink-0 px-2.5 pr-[142px] bg-[#0c0c0c] flex items-center gap-1.5 oc-drag">
+        <div class="flex items-center gap-1 oc-no-drag">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(!sidebarOpen())}
+            title="サイドバー切替"
+            class={`p-1.5 rounded-md transition-colors cursor-pointer ${
+              sidebarOpen() ? "bg-[#1f1f1f] text-[#ededed]" : "text-[#8a8a8a] hover:bg-[#181818] hover:text-[#ededed]"
+            }`}
+          >
+            <IconSidebar class="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setViewMode("home")}
+            title="ホーム"
+            class={`p-1.5 rounded-md transition-colors cursor-pointer ${
+              viewMode() === "home"
+                ? "bg-[#1f1f1f] text-[#ededed]"
+                : "text-[#8a8a8a] hover:bg-[#181818] hover:text-[#ededed]"
+            }`}
+          >
+            <IconHome class="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setViewMode("home")}
+            title="セッション検索"
+            class="p-1.5 rounded-md text-[#8a8a8a] hover:bg-[#181818] hover:text-[#ededed] transition-colors cursor-pointer"
+          >
+            <IconSearch class="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Open Session Tabs */}
+        <div class="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto oc-no-drag">
+          <For each={openTabs()}>
+            {(tab) => {
+              const proj = () => state()?.projects.find((p) => p.id === tab.projectId)
+              const sess = () => proj()?.sessions.find((s) => s.id === tab.sessionId)
+              const isTabActive = () =>
+                viewMode() === "session" && activeSession()?.id === tab.sessionId
+              return (
+                <Show when={proj() && sess()}>
+                  <div
+                    onClick={() => void openSessionTab(tab.projectId, tab.sessionId)}
+                    class={`group flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-md text-[12px] max-w-[200px] border cursor-pointer transition-colors ${
+                      isTabActive()
+                        ? "bg-[#1b1b1b] border-[#2a2a2a] text-[#ededed]"
+                        : "bg-transparent border-transparent text-[#8a8a8a] hover:bg-[#161616] hover:text-[#cccccc]"
+                    }`}
+                  >
+                    <span class="w-4 h-4 rounded text-[10px] font-semibold bg-[#262626] text-[#cccccc] flex items-center justify-center shrink-0">
+                      {projectInitial(proj()!.name)}
+                    </span>
+                    <span class="truncate">{sess()!.title}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => closeTab(e, tab)}
+                      class="p-0.5 rounded opacity-60 group-hover:opacity-100 hover:bg-[#2c2c2c] cursor-pointer"
+                    >
+                      <IconClose class="w-3 h-3" />
+                    </button>
+                  </div>
+                </Show>
+              )
+            }}
+          </For>
+
+          <Show when={viewMode() === "new-session"}>
+            <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] bg-[#1b1b1b] border border-[#2a2a2a] text-[#ededed]">
+              <span>セッション</span>
+            </div>
+          </Show>
+
+          <button
+            type="button"
+            onClick={() => setViewMode("new-session")}
+            title="新しいセッション"
+            class="p-1.5 rounded-md text-[#8a8a8a] hover:bg-[#181818] hover:text-[#ededed] transition-colors cursor-pointer shrink-0"
+          >
+            <IconPlus class="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Area: Rounded #141414 Cards inside #0c0c0c Frame */}
+      <div class="flex-1 min-h-0 px-1.5 pb-1.5 flex gap-1.5">
+        {/* Collapsible Left Sidebar */}
         <Show when={sidebarOpen() && state()}>
           {(s) => (
             <Sidebar
@@ -209,166 +406,490 @@ export function App() {
               activeProjectId={s().activeProjectId}
               sites={allSites()}
               onAddProject={() => void window.desktopAPI.addProject()}
-              onSelectProject={(pid) => void window.desktopAPI.selectProject(pid)}
+              onSelectProject={(pid) => {
+                void window.desktopAPI.selectProject(pid)
+                setViewMode("session")
+              }}
               onRemoveProject={(pid) => void window.desktopAPI.removeProject(pid)}
-              onCreateSession={(pid) => void window.desktopAPI.createSession(pid)}
-              onSelectSession={(pid, sid) => void window.desktopAPI.selectSession(pid, sid)}
+              onCreateSession={async (pid) => {
+                const next = await window.desktopAPI.createSession(pid)
+                const proj = next.projects.find((p) => p.id === pid)
+                const sess = proj?.sessions.find((ss) => ss.id === proj.activeSessionId)
+                if (sess) {
+                  setOpenTabs((prev) => [...prev, { projectId: pid, sessionId: sess.id }])
+                }
+                setViewMode("session")
+              }}
+              onSelectSession={(pid, sid) => void openSessionTab(pid, sid)}
               onDeleteSession={(pid, sid) => void window.desktopAPI.deleteSession(pid, sid)}
             />
           )}
         </Show>
 
-        {/* Center + Bottom Terminal Column */}
-        <div class="flex-1 min-w-0 flex flex-col">
-          {/* Top Header Bar */}
-          <header class="h-11 shrink-0 px-2.5 border-b border-[#282828] bg-[#181818] flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(!sidebarOpen())}
-              title="Toggle Sidebar"
-              class="p-1.5 rounded hover:bg-[#262626] text-[#a0a0a0] hover:text-[#ededed] cursor-pointer"
-            >
-              <IconSidebar class="w-4 h-4" />
-            </button>
-
-            <Show when={activeProject()}>
-              {(proj) => (
-                <div class="hidden md:flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#222222] border border-[#2d2d2d] text-[11px] max-w-[180px]">
-                  <span class="truncate text-[#ededed] font-medium">{proj().name}</span>
+        {/* Center Card */}
+        <main class="flex-1 min-w-0 h-full bg-[#141414] border border-[#222222] rounded-[10px] flex flex-col overflow-hidden">
+          {/* VIEW 1: HOME SCREEN */}
+          <Show when={viewMode() === "home"}>
+            <div class="flex-1 overflow-y-auto px-6 py-12">
+              <div class="max-w-[780px] mx-auto space-y-10">
+                {/* Search Box */}
+                <div class="max-w-[440px] mx-auto relative">
+                  <IconSearch class="w-4 h-4 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery()}
+                    onInput={(e) => setSearchQuery(e.currentTarget.value)}
+                    placeholder="セッションを検索"
+                    class="w-full bg-[#1c1c1c] border border-[#2a2a2a] rounded-lg pl-9 pr-3 py-2 text-[13px] text-[#ededed] placeholder-[#666666] focus:outline-none focus:border-[#3c3c3c]"
+                  />
                 </div>
-              )}
-            </Show>
 
-            {/* WebView Nav Controls */}
-            <div class="flex items-center gap-0.5">
-              <button
-                type="button"
-                disabled={!aiViewState()?.canGoBack}
-                onClick={() => void window.desktopAPI.aiViewNavigate("back")}
-                class="p-1.5 rounded hover:bg-[#262626] text-[#a0a0a0] disabled:opacity-30 cursor-pointer"
-                title="Back"
-              >
-                <IconChevronLeft class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={!aiViewState()?.canGoForward}
-                onClick={() => void window.desktopAPI.aiViewNavigate("forward")}
-                class="p-1.5 rounded hover:bg-[#262626] text-[#a0a0a0] disabled:opacity-30 cursor-pointer"
-                title="Forward"
-              >
-                <IconChevronRight class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void window.desktopAPI.aiViewNavigate("reload")}
-                class="p-1.5 rounded hover:bg-[#262626] text-[#a0a0a0] hover:text-[#ededed] cursor-pointer"
-                title="Reload"
-              >
-                <IconRefresh class="w-3.5 h-3.5" />
-              </button>
-            </div>
+                {/* 2-Column Home Grid */}
+                <div class="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-10">
+                  {/* Left Column: Projects & Quick Tools */}
+                  <div class="space-y-6">
+                    <div class="space-y-2.5">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[12px] text-[#8a8a8a]">プロジェクト</span>
+                        <button
+                          type="button"
+                          onClick={() => void window.desktopAPI.addProject()}
+                          title="プロジェクトを開く"
+                          class="p-1 rounded hover:bg-[#222222] text-[#8a8a8a] hover:text-[#ededed] cursor-pointer"
+                        >
+                          <IconFolder class="w-4 h-4" />
+                        </button>
+                      </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                void window.desktopAPI.aiViewNavigate("go", urlBar())
-              }}
-              class="flex-1 min-w-0"
-            >
-              <input
-                type="text"
-                value={urlBar()}
-                onInput={(e) => setUrlBar(e.currentTarget.value)}
-                placeholder="Web AI URL..."
-                class="w-full bg-[#121212] border border-[#2b2b2b] rounded px-2.5 py-1 text-[12px] text-[#d0d0d0] oc-mono focus:outline-none focus:border-[#fab283]"
-              />
-            </form>
+                      <div class="space-y-1">
+                        <For each={state()?.projects ?? []}>
+                          {(proj) => (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void window.desktopAPI.selectProject(proj.id)
+                                const sess =
+                                  proj.sessions.find((s) => s.id === proj.activeSessionId) ??
+                                  proj.sessions[0]
+                                if (sess) {
+                                  void openSessionTab(proj.id, sess.id)
+                                } else {
+                                  setViewMode("new-session")
+                                }
+                              }}
+                              class="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md hover:bg-[#1d1d1d] text-left cursor-pointer transition-colors"
+                            >
+                              <span class="w-5 h-5 rounded bg-[#242424] text-[#d0d0d0] text-[11px] font-semibold flex items-center justify-center shrink-0">
+                                {projectInitial(proj.name)}
+                              </span>
+                              <span class="text-[13px] text-[#ededed] truncate">{proj.name}</span>
+                            </button>
+                          )}
+                        </For>
+                        <Show when={(state()?.projects.length ?? 0) === 0}>
+                          <button
+                            type="button"
+                            onClick={() => void window.desktopAPI.addProject()}
+                            class="w-full px-2.5 py-2 rounded-md border border-dashed border-[#2a2a2a] hover:border-[#3c3c3c] text-xs text-[#8a8a8a] hover:text-[#ededed] cursor-pointer text-left"
+                          >
+                            + フォルダを選択して開始
+                          </button>
+                        </Show>
+                      </div>
+                    </div>
 
-            {/* 1-Click Bookmark URL to Session */}
-            <button
-              type="button"
-              onClick={() => void handleBookmark()}
-              title="Bookmark current Web AI thread URL to active session"
-              class="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#232323] hover:bg-[#2c2c2c] border border-[#323232] text-[11.5px] text-[#ededed] cursor-pointer shrink-0"
-            >
-              <IconBookmark class="w-3.5 h-3.5 text-[#fab283]" />
-              <span class="hidden sm:inline">Bookmark</span>
-            </button>
+                    <div class="pt-3 border-t border-[#1f1f1f] space-y-1 text-[12.5px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsTab("mcp")
+                          setSettingsOpen(true)
+                        }}
+                        class="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[#9a9a9a] hover:bg-[#1d1d1d] hover:text-[#ededed] cursor-pointer"
+                      >
+                        <span
+                          class={`w-2 h-2 rounded-full ${mcpStatus().running ? "bg-[#12c905]" : "bg-[#666666]"}`}
+                        />
+                        <span>MCPサーバー設定 (:{mcpStatus().port})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTunnelWizardOpen(true)}
+                        class="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[#9a9a9a] hover:bg-[#1d1d1d] hover:text-[#ededed] cursor-pointer"
+                      >
+                        <span
+                          class={`w-2 h-2 rounded-full ${
+                            tunnelStatus().state === "running" ? "bg-[#12c905]" : "bg-[#666666]"
+                          }`}
+                        />
+                        <span>トンネル設定 (HTTPS公開)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsTab("css")
+                          setSettingsOpen(true)
+                        }}
+                        class="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[#9a9a9a] hover:bg-[#1d1d1d] hover:text-[#ededed] cursor-pointer"
+                      >
+                        <IconSettings class="w-3.5 h-3.5 text-[#777777]" />
+                        <span>Web AI CSS・サイト設定</span>
+                      </button>
+                    </div>
+                  </div>
 
-            {/* 1-Click Copy Handoff Prompt */}
-            <button
-              type="button"
-              onClick={() => void handleCopyHandoff()}
-              title="Copy MCP context handoff prompt to clipboard for switching AI"
-              class="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#232323] hover:bg-[#2c2c2c] border border-[#323232] text-[11.5px] text-[#ededed] cursor-pointer shrink-0"
-            >
-              <IconCopy class="w-3.5 h-3.5 text-[#fab283]" />
-              <span class="hidden sm:inline">Handoff</span>
-            </button>
+                  {/* Right Column: Recent Sessions */}
+                  <div class="space-y-3">
+                    <div class="flex items-center justify-between">
+                      <span class="text-[12px] text-[#8a8a8a]">今日 / 最近のセッション</span>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode("new-session")}
+                        class="flex items-center gap-1.5 px-2.5 py-1 rounded-md hover:bg-[#1f1f1f] text-[12px] text-[#cccccc] hover:text-[#ededed] cursor-pointer"
+                      >
+                        <IconPlus class="w-3.5 h-3.5" />
+                        <span>新しいセッション</span>
+                      </button>
+                    </div>
 
-            {/* Panel toggles */}
-            <div class="flex items-center gap-1 border-l border-[#282828] pl-2">
-              <button
-                type="button"
-                onClick={() => setTerminalOpen(!terminalOpen())}
-                title="Toggle Terminal"
-                class={`p-1.5 rounded cursor-pointer ${
-                  terminalOpen() ? "bg-[#2a2a2a] text-[#fab283]" : "text-[#a0a0a0] hover:bg-[#262626]"
-                }`}
-              >
-                <IconTerminal class="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightOpen(!rightOpen())}
-                title="Toggle Workspace Panel (Files / Diff / Preview)"
-                class={`px-2 py-1 rounded text-[11px] cursor-pointer ${
-                  rightOpen() ? "bg-[#2a2a2a] text-[#ededed]" : "text-[#a0a0a0] hover:bg-[#262626]"
-                }`}
-              >
-                Workspace
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSettingsTab("css")
-                  setSettingsOpen(true)
-                }}
-                title="Settings"
-                class="p-1.5 rounded hover:bg-[#262626] text-[#a0a0a0] hover:text-[#ededed] cursor-pointer"
-              >
-                <IconSettings class="w-4 h-4" />
-              </button>
-            </div>
-          </header>
-
-          {/* Center WebContentsView Host */}
-          <div ref={aiHostRef} class="flex-1 min-h-0 relative bg-[#1c1c1c]">
-            <div class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 text-[#707070] pointer-events-none select-none">
-              <div class="text-sm font-medium text-[#a0a0a0]">Loading Web AI View...</div>
-              <div class="text-xs mt-1">
-                Select a Web AI service below or add a project in the left sidebar.
+                    <div class="space-y-1">
+                      <For each={recentSessions()}>
+                        {({ project, session }) => (
+                          <button
+                            type="button"
+                            onClick={() => void openSessionTab(project.id, session.id)}
+                            class="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-md hover:bg-[#1c1c1c] text-left cursor-pointer transition-colors"
+                          >
+                            <div class="flex items-center gap-2.5 min-w-0">
+                              <span class="w-4 h-4 rounded bg-[#222222] text-[#a0a0a0] text-[10px] font-semibold flex items-center justify-center shrink-0">
+                                {projectInitial(project.name)}
+                              </span>
+                              <span class="text-[13px] text-[#ededed] truncate">{session.title}</span>
+                              <span class="text-[12px] text-[#666666] truncate">{project.name}</span>
+                            </div>
+                            <span class="text-[11px] text-[#777777] shrink-0">
+                              {allSites().find((s) => s.id === session.siteId)?.name ?? session.siteId}
+                            </span>
+                          </button>
+                        )}
+                      </For>
+                      <Show when={recentSessions().length === 0}>
+                        <div class="py-8 text-xs text-[#666666]">
+                          まだセッションがありません。「新しいセッション」からWeb AIを開けます。
+                        </div>
+                      </Show>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-
-          <Show when={terminalOpen()}>
-            <BottomTerminal
-              projectPath={activeProject()?.localPath ?? null}
-              lines={terminalLines()}
-              onClear={() => setTerminalLines([])}
-              onClose={() => setTerminalOpen(false)}
-            />
           </Show>
-        </div>
 
-        {/* Right Panel */}
-        <Show when={rightOpen()}>
+          {/* VIEW 2: NEW SESSION SCREEN (OpenCode Wordmark + Launcher Card) */}
+          <Show when={viewMode() === "new-session"}>
+            <div class="flex-1 flex flex-col items-center justify-center px-6 pb-12">
+              <div class="w-full max-w-[600px] space-y-6">
+                <div class="flex justify-center">
+                  <Wordmark class="w-[240px] h-auto text-[#ededed]" />
+                </div>
+
+                {/* Launcher Card */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void startFromNewSession()
+                  }}
+                  class="bg-[#1a1a1a] border border-[#282828] rounded-xl p-3 space-y-3 shadow-lg"
+                >
+                  <input
+                    type="text"
+                    value={launchUrlInput()}
+                    onInput={(e) => setLaunchUrlInput(e.currentTarget.value)}
+                    placeholder="Web AI スレッドURLを入力（空欄で選択中のAIを開く）..."
+                    class="w-full bg-transparent text-[13px] text-[#ededed] placeholder-[#666666] px-1 py-1 focus:outline-none"
+                  />
+
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsTab("sites")
+                          setSettingsOpen(true)
+                        }}
+                        title="カスタムサイトを追加"
+                        class="p-1.5 rounded-md hover:bg-[#242424] text-[#8a8a8a] hover:text-[#ededed] cursor-pointer"
+                      >
+                        <IconPlus class="w-4 h-4" />
+                      </button>
+
+                      <Show when={state()}>
+                        {(s) => (
+                          <select
+                            value={s().activeSiteId}
+                            onChange={(e) => void window.desktopAPI.selectSite(e.currentTarget.value)}
+                            class="bg-transparent hover:bg-[#242424] text-[#cccccc] text-[12.5px] rounded-md px-2 py-1 focus:outline-none cursor-pointer"
+                          >
+                            <For each={allSites()}>
+                              {(site) => (
+                                <option value={site.id} class="bg-[#1b1b1b] text-[#ededed]">
+                                  {site.name}
+                                </option>
+                              )}
+                            </For>
+                          </select>
+                        )}
+                      </Show>
+
+                      <span class="px-1.5 py-0.5 rounded bg-[#242424] text-[10.5px] text-[#8a8a8a]">
+                        WebView
+                      </span>
+                    </div>
+
+                    <button
+                      type="submit"
+                      title="Web AIを開く"
+                      class="w-8 h-8 rounded-lg bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#ededed] flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <IconArrowUp class="w-4 h-4" />
+                    </button>
+                  </div>
+                </form>
+
+                {/* Project selector row below card */}
+                <div class="flex items-center justify-between px-1 text-[12px] text-[#8a8a8a]">
+                  <div class="flex items-center gap-2">
+                    <Show
+                      when={activeProject()}
+                      fallback={
+                        <button
+                          type="button"
+                          onClick={() => void window.desktopAPI.addProject()}
+                          class="flex items-center gap-1.5 hover:text-[#ededed] cursor-pointer"
+                        >
+                          <IconFolder class="w-3.5 h-3.5" />
+                          <span>+ プロジェクトフォルダを選択</span>
+                        </button>
+                      }
+                    >
+                      {(proj) => (
+                        <div class="flex items-center gap-2">
+                          <span class="w-4 h-4 rounded bg-[#242424] text-[#d0d0d0] text-[10px] font-semibold flex items-center justify-center">
+                            {projectInitial(proj().name)}
+                          </span>
+                          <select
+                            value={proj().id}
+                            onChange={(e) => void window.desktopAPI.selectProject(e.currentTarget.value)}
+                            class="bg-transparent text-[#cccccc] hover:text-[#ededed] focus:outline-none cursor-pointer"
+                          >
+                            <For each={state()?.projects ?? []}>
+                              {(p) => (
+                                <option value={p.id} class="bg-[#1b1b1b] text-[#ededed]">
+                                  {p.name}
+                                </option>
+                              )}
+                            </For>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => void window.desktopAPI.addProject()}
+                            class="text-[11px] text-[#666666] hover:text-[#ededed] cursor-pointer"
+                          >
+                            (+追加)
+                          </button>
+                        </div>
+                      )}
+                    </Show>
+                  </div>
+
+                  <Show when={activeProject()}>
+                    {(proj) => (
+                      <span class="oc-mono text-[11px] text-[#666666] truncate max-w-[280px]">
+                        {proj().localPath}
+                      </span>
+                    )}
+                  </Show>
+                </div>
+              </div>
+            </div>
+          </Show>
+
+          {/* VIEW 3: ACTIVE SESSION (WebContentsView + Compact OpenCode Controls) */}
+          <Show when={viewMode() === "session"}>
+            {/* Compact 40px Session Header */}
+            <div class="h-10 shrink-0 px-3 border-b border-[#1f1f1f] flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <Show when={activeProject()}>
+                  {(proj) => (
+                    <div class="flex items-center gap-1.5 text-[12px] min-w-0">
+                      <span class="w-4 h-4 rounded bg-[#242424] text-[#d0d0d0] text-[10px] font-semibold flex items-center justify-center shrink-0">
+                        {projectInitial(proj().name)}
+                      </span>
+                      <span class="text-[#8a8a8a] truncate max-w-[110px]">{proj().name}</span>
+                      <span class="text-[#505050]">/</span>
+                    </div>
+                  )}
+                </Show>
+                <span class="text-[12.5px] font-medium text-[#ededed] truncate max-w-[180px]">
+                  {activeSession()?.title ??
+                    allSites().find((s) => s.id === state()?.activeSiteId)?.name ??
+                    "Web AI"}
+                </span>
+              </div>
+
+              {/* Compact Nav + Address Pill */}
+              <div class="flex-1 max-w-[440px] flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={!aiViewState()?.canGoBack}
+                  onClick={() => void window.desktopAPI.aiViewNavigate("back")}
+                  class="p-1 rounded hover:bg-[#222222] text-[#8a8a8a] disabled:opacity-30 cursor-pointer"
+                  title="戻る"
+                >
+                  <IconChevronLeft class="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!aiViewState()?.canGoForward}
+                  onClick={() => void window.desktopAPI.aiViewNavigate("forward")}
+                  class="p-1 rounded hover:bg-[#222222] text-[#8a8a8a] disabled:opacity-30 cursor-pointer"
+                  title="進む"
+                >
+                  <IconChevronRight class="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void window.desktopAPI.aiViewNavigate("reload")}
+                  class="p-1 rounded hover:bg-[#222222] text-[#8a8a8a] hover:text-[#ededed] cursor-pointer"
+                  title="再読み込み"
+                >
+                  <IconRefresh class="w-3.5 h-3.5" />
+                </button>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void window.desktopAPI.aiViewNavigate("go", urlBar())
+                  }}
+                  class="flex-1 min-w-0"
+                >
+                  <input
+                    type="text"
+                    value={urlBar()}
+                    onInput={(e) => setUrlBar(e.currentTarget.value)}
+                    placeholder="https://..."
+                    class="w-full bg-[#0e0e0e] border border-[#242424] rounded-md px-2.5 py-1 text-[11.5px] text-[#b0b0b0] oc-mono focus:outline-none focus:border-[#3c3c3c]"
+                  />
+                </form>
+              </div>
+
+              {/* Right Header Actions */}
+              <div class="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleBookmark()}
+                  title="現在のURLをセッションにブックマーク保存"
+                  class="flex items-center gap-1 px-2 py-1 rounded-md bg-[#1b1b1b] hover:bg-[#242424] border border-[#282828] text-[11.5px] text-[#dcdcdc] cursor-pointer"
+                >
+                  <IconBookmark class="w-3.5 h-3.5 text-[#fab283]" />
+                  <span class="hidden lg:inline">保存</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyHandoff()}
+                  title="文脈引き継ぎプロンプトをコピー"
+                  class="flex items-center gap-1 px-2 py-1 rounded-md bg-[#1b1b1b] hover:bg-[#242424] border border-[#282828] text-[11.5px] text-[#dcdcdc] cursor-pointer"
+                >
+                  <IconCopy class="w-3.5 h-3.5 text-[#fab283]" />
+                  <span class="hidden lg:inline">引き継ぎ</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setRightOpen(!rightOpen())}
+                  title="ブラウザ / ファイル / Diff / ターミナルを開く"
+                  class={`p-1.5 rounded-md border cursor-pointer transition-colors ${
+                    rightOpen()
+                      ? "bg-[#242424] border-[#343434] text-[#ededed]"
+                      : "bg-transparent border-transparent text-[#8a8a8a] hover:bg-[#1f1f1f] hover:text-[#ededed]"
+                  }`}
+                >
+                  <IconSplitPane class="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsTab("css")
+                    setSettingsOpen(true)
+                  }}
+                  title="設定"
+                  class="p-1.5 rounded-md text-[#8a8a8a] hover:bg-[#1f1f1f] hover:text-[#ededed] cursor-pointer"
+                >
+                  <IconSettings class="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* WebContentsView Host Region */}
+            <div ref={setAiHostEl} class="flex-1 min-h-0 relative bg-[#141414]">
+              <Show
+                when={aiViewState()?.error}
+                fallback={
+                  <div class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 text-[#666666] pointer-events-none">
+                    <div class="text-xs text-[#9a9a9a]">
+                      {aiViewState()?.isLoading ? "ページを読み込み中..." : "Web AI ビュー"}
+                    </div>
+                  </div>
+                }
+              >
+                {(err) => (
+                  <div class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 space-y-3 bg-[#141414]">
+                    <div class="text-xs text-[#fc533a]">{err()}</div>
+                    <button
+                      type="button"
+                      onClick={() => void window.desktopAPI.aiViewNavigate("reload")}
+                      class="px-3 py-1.5 rounded-md bg-[#222222] hover:bg-[#2c2c2c] text-xs text-[#ededed] cursor-pointer"
+                    >
+                      再読み込み
+                    </button>
+                  </div>
+                )}
+              </Show>
+            </div>
+
+            {/* Bottom AI Switcher Bar */}
+            <Show when={state()}>
+              {(s) => (
+                <BottomSwitcherBar
+                  sites={allSites()}
+                  activeSiteId={s().activeSiteId}
+                  siteCss={s().siteCss}
+                  mcpStatus={mcpStatus()}
+                  tunnelStatus={tunnelStatus()}
+                  onSelectSite={(siteId) => void window.desktopAPI.selectSite(siteId)}
+                  onToggleSiteCss={(siteId, enabled) => {
+                    const existing = s().siteCss[siteId] ?? { enabled: true, customCss: "" }
+                    void window.desktopAPI.updateSiteCss(siteId, { ...existing, enabled })
+                  }}
+                  onOpenSettings={(tab = "css") => {
+                    setSettingsTab(tab)
+                    setSettingsOpen(true)
+                  }}
+                  onOpenTunnelWizard={() => setTunnelWizardOpen(true)}
+                />
+              )}
+            </Show>
+          </Show>
+        </main>
+
+        {/* Right Split Pane Card (Browser / Files / Diff / Terminal) */}
+        <Show when={viewMode() === "session" && rightOpen()}>
           <RightPanel
             projectPath={activeProject()?.localPath ?? null}
             activeTab={rightTab()}
             onTabChange={setRightTab}
+            onClose={() => setRightOpen(false)}
             previewUrl={activeProject()?.previewUrl ?? "http://localhost:3000"}
             onPreviewUrlChange={(url) => {
               const proj = activeProject()
@@ -380,37 +901,16 @@ export function App() {
               void window.desktopAPI.clearPreviewConsoleLogs()
             }}
             onPreviewBoundsChange={(bounds) => void window.desktopAPI.setPreviewBounds(bounds)}
+            terminalLines={terminalLines()}
+            onClearTerminal={() => setTerminalLines([])}
           />
         </Show>
       </div>
 
-      {/* Bottom AI Switcher Bar */}
-      <Show when={state()}>
-        {(s) => (
-          <BottomSwitcherBar
-            sites={allSites()}
-            activeSiteId={s().activeSiteId}
-            siteCss={s().siteCss}
-            mcpStatus={mcpStatus()}
-            tunnelStatus={tunnelStatus()}
-            onSelectSite={(siteId) => void window.desktopAPI.selectSite(siteId)}
-            onToggleSiteCss={(siteId, enabled) => {
-              const existing = s().siteCss[siteId] ?? { enabled: true, customCss: "" }
-              void window.desktopAPI.updateSiteCss(siteId, { ...existing, enabled })
-            }}
-            onOpenSettings={(tab = "css") => {
-              setSettingsTab(tab)
-              setSettingsOpen(true)
-            }}
-            onOpenTunnelWizard={() => setTunnelWizardOpen(true)}
-          />
-        )}
-      </Show>
-
       {/* Toast */}
       <Show when={toast()}>
         {(msg) => (
-          <div class="fixed bottom-12 right-4 z-50 px-3 py-2 rounded bg-[#262626] border border-[#fab283]/50 text-xs text-[#ededed] shadow-lg">
+          <div class="fixed bottom-12 right-4 z-50 px-3 py-2 rounded-md bg-[#1f1f1f] border border-[#fab283]/40 text-xs text-[#ededed] shadow-lg">
             {msg()}
           </div>
         )}

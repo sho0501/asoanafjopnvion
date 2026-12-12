@@ -121,6 +121,7 @@ export interface WebViewStateEvent {
   canGoBack: boolean
   canGoForward: boolean
   isLoading: boolean
+  error?: string
 }
 
 export interface TerminalOutputEvent {
